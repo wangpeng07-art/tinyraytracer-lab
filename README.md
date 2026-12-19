@@ -1,23 +1,49 @@
-# TinyRayTracer CPU performance study
+# TinyRayTracer 性能实验与复核
 
-[Source and reproduction scripts](https://github.com/wangpeng07-art/tinyraytracer) · [Upstream](https://github.com/ssloy/tinyraytracer/tree/ce6b7852b7de11d485c017e16a9b990b94a66322) (WTFPL per upstream README).
+本仓库保存 [CPU 光线追踪优化项目](https://github.com/wangpeng07-art/tinyraytracer) 的原始计时、汇总结果和复核脚本。场景取自 [ssloy/tinyraytracer](https://github.com/ssloy/tinyraytracer/tree/ce6b7852b7de11d485c017e16a9b990b94a66322)，上游 README 声明采用 WTFPL 许可。
 
-Run `python3 verify.py` here to recompute the table from [raw.csv](raw.csv). See [summary.csv](summary.csv) for all nine configurations. The digest is for this build; a different compiler or math library may round colors differently. The harness compares every output against its own local reference.
+## 实测结果
 
-## Protocol
+表中耗时为每帧端到端耗时中位数，单位为毫秒。
 
-Kali Linux 7.2.15+kali-amd64, VMware, Ryzen 9 7945HX, 4 vCPU, 7.7 GiB RAM. GCC 16.2.0, -O3 -std=c++17 -fopenmp -ffp-contract=off. Upstream 1024×768 scene. One reference run followed by ten shuffled rounds (seed 2027), excluding round zero from statistics. Median wall time includes startup and PPM output; verification and compilation are outside timing. Throughput in MPixels/s = 786.432 / milliseconds.
-
-| Source | 1 thread (ms) | 2 threads | 4 threads | vs upstream at 4 threads |
+| 版本 | 单线程 | 双线程 | 四线程 | 相对四线程原版的加速比 |
 |---|---:|---:|---:|---:|
-| ce6b785 upstream |218.846|154.605|111.856|1.000×|
-| 7b560ef pruning |94.422|75.024|65.690|1.703×|
-| eed1d0f pruning + dynamic rows |90.735|63.185|43.195|2.590×|
+| 原版 ce6b785 | 218.846 | 154.605 | 111.856 | 1.000× |
+| 递归剪枝 7b560ef | 94.422 | 75.024 | 65.690 | 1.703× |
+| 剪枝与动态调度 eed1d0f | 90.735 | 63.185 | 43.195 | 2.590× |
 
-The final 5.066× ratio relative to serial upstream includes both algorithm and threading gains. Row scheduling helps distribute expensive reflective regions. Actual worker idle times were not recorded. The scene is fixed; gains can vary with material mix.
+固定四线程后，剪枝节约 46.166 ms，动态调度再节约 22.495 ms。若与单线程原版相比，最终四线程版本加速 5.066 倍，这个数值也包括增加线程带来的收益。
 
-## Independent work counts
+反射与折射较多的区域需要更多计算，按行动态领取任务有助于分配这些工作。本次没有直接测量各线程的空闲时间，换用不同材质或场景后，收益也可能变化。
 
-Running `python count_work.py` in the source repository on Windows (MinGW GCC 13.2.0, single thread, no OpenMP) counted 3,471,604 → 1,295,911 cast_ray calls and 7,499,362 → 2,790,401 scene_intersect calls. The latter includes shadow queries. Both optimized versions have the same counts. These instrumented runs are excluded from all Kali timings.
+## 复核数据
 
-AI assistance was used for implementation, verification tooling and documentation. Measurements came from real executions.
+下载本仓库后，在根目录运行以下命令，仅需 Python 3 标准库。
+
+```bash
+python3 verify.py
+```
+
+[复核脚本](verify.py) 检查 [90 条原始记录](raw.csv) 的轮次和图像摘要，排除 9 条预热记录，重新计算耗时中位数、吞吐量和两种加速比，再与[九组汇总结果](summary.csv) 对照。
+
+如需重新渲染，请按[核心仓库说明](https://github.com/wangpeng07-art/tinyraytracer#在-linux-上复现实验)运行基准程序。编译器或数学库可能影响浮点舍入，重新测量时以同一环境生成的单线程原版图像作为逐字节比较的依据。
+
+## 实验设置
+
+- VMware 虚拟机，AMD Ryzen 9 7945HX，4 个虚拟 CPU，7.7 GiB 内存，Kali Linux 7.2.15+kali-amd64。
+- G++ 16.2.0，统一使用 `-O3 -std=c++17 -fopenmp -ffp-contract=off`。
+- 使用上游内置的 1024 × 768 场景。先生成参考图，再用固定随机种子 2027 打乱每轮九组配置的执行顺序。第 0 轮预热，第 1 至 9 轮正式计时。
+- 计时包含进程启动、渲染和 PPM 写出，编译与校验在计时范围外。吞吐量以百万像素每秒计，计算公式为 786.432 除以每帧耗时的毫秒数。
+
+## 单独统计计算量
+
+在 Windows 上用 MinGW G++ 13.2.0 单线程运行核心仓库的 `count_work.py`，关闭 OpenMP。以下统计独立于 Kali 计时。
+
+| 每帧调用次数 | 原版 | 剪枝版 | 剪枝与动态调度版 |
+|---|---:|---:|---:|
+| 光线追踪 cast_ray | 3,471,604 | 1,295,911 | 1,295,911 |
+| 场景求交 scene_intersect（含阴影查询） | 7,499,362 | 2,790,401 | 2,790,401 |
+
+## AI 使用说明
+
+本人准备 Kali 环境、运行基准测试并收集原始结果。Codex 协助实现优化、编写复核脚本和整理文档。通过逐帧比对和原始数据复算验证结果。
